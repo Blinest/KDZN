@@ -8,6 +8,7 @@
  */
 
 #include "Perception.h"
+#include "Robot/Robot.h"   /* 臂体状态: robot.CR */
 #include "SDM.h"
 #include "Sensor/Sensor.h"
 #include "FreeRTOS.h"
@@ -82,14 +83,14 @@ void perception_update(const float forces[SDM_WIRES])
     if (forces == NULL) return;
 
     PerceptState *st = &s_state;
-    const float R = SDM_DRIVE_RADIUS_M;   /* 与 CR._sdm_run() 同源 (CR.h) */
+    const float R = SDM_DRIVE_RADIUS_M;   /* 与 robot.CR._sdm_run() 同源 (CR.h) */
 
     /* ---- 0. 扣除「模型重力项」后再做超额基线跟踪 ----
      * 水平安装时重力在各丝上的分布为 0:1:2:0:2:1 (最大 1.27N, 预紧2N时偏差24%),
      * 若把它计入: ① 直接造成误报接触; ② 被 τ0 慢慢吸收 → 变成"瞬态可测、持续丢失"。
      * 显式建模扣除后, τ0 只跟踪预紧力, 与姿态/挂载方向无关。 */
-    sdm_gravity_force(CR.joint_space.target_theta,
-                      CR.joint_space.target_phi,
+    sdm_gravity_force(robot.CR.joint_space.target_theta,
+                      robot.CR.joint_space.target_phi,
                       st->f_grav);
 
     float ex[SDM_WIRES];
@@ -100,12 +101,12 @@ void perception_update(const float forces[SDM_WIRES])
 
     /* ---- 1. 期望几何: PCC 基准位移 + 模型目标张力 (诊断用) ---- */
     float base[SDM_WIRES];
-    sdm_pcc_deltaL(CR.joint_space.target_theta,
-                   CR.joint_space.target_phi,
+    sdm_pcc_deltaL(robot.CR.joint_space.target_theta,
+                   robot.CR.joint_space.target_phi,
                    R, base);
 
-    sdm_force_target(CR.joint_space.target_theta,
-                     CR.joint_space.target_phi,
+    sdm_force_target(robot.CR.joint_space.target_theta,
+                     robot.CR.joint_space.target_phi,
                      R, st->f_target);
 
     float rn = 0.0f;
@@ -138,7 +139,7 @@ void perception_update(const float forces[SDM_WIRES])
 
     for (int s = 0; s < SDM_SEGMENTS; s++) {
         float w[SDM_WIRES_PER_SEG];
-        const int nact = sdm_segment_shares(s, CR.joint_space.target_phi[s], base, w);
+        const int nact = sdm_segment_shares(s, robot.CR.joint_space.target_phi[s], base, w);
         geom_ok[s] = (nact >= 1) ? 1 : 0;
 
         /* 段内「超额张力」和: 扣除预紧力, 使份额比较不受零点偏置影响 */

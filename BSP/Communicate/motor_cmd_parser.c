@@ -2,10 +2,14 @@
  * X_V2_V5.0 指令解析器
  */
 #include <stdio.h>
+#include <string.h>
 #include "motor_cmd_parser.h"
 
 #include "usart.h"
 #include "Communicate/can_driver.h"
+#include "main.h"   /* HAL_GetTick */
+
+volatile uint32_t arps_rx_tick[MOTOR_NUM];   /* 每路最近一次有效反馈收到时的系统毫秒 */
 /* ================================================================
  *  解析: 收到的帧 → Motor
  *  自动区分命令帧(带magic)和回复帧(无magic)
@@ -38,6 +42,11 @@ X_V2_result_t X_V2_parse_can(GlobalMotor *m, uint32_t can_ext_id,
     uint8_t fc = buf[0];                     // 功能码
     uint32_t data_len = len - 2;             // 数据长度 = 总长 - 功能码 - 校验
     const uint8_t *data = &buf[1];           // 数据起始指针
+
+    /* 记录每路最近一次有效应答的绝对时刻, 供 ARPS 反馈新鲜度判断。
+     * 在 ISR 中仅做一个 32 位存储; 核心需 LDR/STR, 32 位对齐访问原子。 */
+    if (m >= global_motor && m < global_motor + MOTOR_NUM)
+        arps_rx_tick[m - global_motor] = HAL_GetTick();
 
     switch (fc) {
     case X_V2_FC_MOTOR_ENABLE:              // 0xF3, 回复帧: [F3 status cs]
@@ -81,14 +90,18 @@ X_V2_result_t X_V2_parse_can(GlobalMotor *m, uint32_t can_ext_id,
         }
         break;
 
-    case X_V2_FC_READ_FW_VERSION:           // 0x1F
+    case X_V2_FC_READ_PHASE_CURRENT:        // 0x27, 回复: [27 相电流(2) cs]
+        if (data_len >= 2) {
+            /* 相电流: 大端 uint16, 单位 mA (手册 Ma_Limit 200~3000mA) */
+            m->phase_current_ma = (float)X_V2_be16(&data[0]);
+        }
+        break;
+
     case X_V2_FC_READ_HOMING_PARAM:         // 0x22
     case X_V2_FC_READ_DRV_CONFIG:           // 0x42
     case X_V2_FC_READ_SYS_STATUS:           // 0x43
-    case X_V2_FC_READ_PHASE_RL:
     case X_V2_FC_READ_POS_PID:
     case X_V2_FC_READ_BUS_VOLTAGE:
-    case X_V2_FC_READ_PHASE_CURRENT:
     case X_V2_FC_READ_ENCODER:
     case X_V2_FC_READ_INPUT_PULSES:
     case X_V2_FC_READ_POS_ERROR:
@@ -193,8 +206,6 @@ X_V2_result_t X_V2_build(GlobalMotor *m, uint8_t fc)
         m->size=4; break;
 
     /* 读取: 3字节 [addr fc cs] */
-    case X_V2_FC_READ_FW_VERSION:
-    case X_V2_FC_READ_PHASE_RL:
     case X_V2_FC_READ_POS_PID:
     case X_V2_FC_READ_BUS_VOLTAGE:
     case X_V2_FC_READ_PHASE_CURRENT:

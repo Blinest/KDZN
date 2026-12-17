@@ -109,14 +109,14 @@ typedef struct ContinuumRobot
 } ContinuumRobot;
 
 void CR_init(void);
-uint8_t armBend(int seg, char direction, double val);
-uint8_t armBend_edit(int seg, char direction, double val, double g_u, double g_r, double g_d, double g_l, double seg1_limit, double seg2_limit);
-void deltaL_update(void);
-void auto_straight(void);
-void armRotate(float theta_deg, float step_deg);
-void action_group_demo(void);
-int direction_to_index(char direction);
-double tendonCompensation(int seg, char direction, double angle_deg);
 
-extern ContinuumRobot CR;
+/* 注意: armBend / armBend_edit / armRotate / action_group_demo /
+ *       direction_to_index / tendonCompensation / auto_straight 的声明
+ *       集中在 Robot.h (与灵巧手接口放在一起), 避免两处维护。
+ *
+ * 状态载体: 全工程唯一实例为 `robot.CR` (见 Robot.h), 本文件**不定义**
+ *       ContinuumRobot 实例, 也不导出 extern 别名。 */
+
+/* 手部/灵巧手接口见 DHand.h; 整机初始化见 Robot.h 的 Robot_init()。 */
+
 #endif

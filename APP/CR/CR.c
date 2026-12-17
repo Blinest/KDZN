@@ -8,12 +8,14 @@
  *5. 错误处理：处理指令解析错误、通信错误等情况，确保系统稳定运行
  */
 
-#include "CR.h"
+#include "Robot/Robot.h"   /* 整机实例 robot: 臂体状态为 robot.CR */
 #include "cmsis_os2.h"
 #include "usart.h"
 #include "SDM.h"
 #include "Perception.h"
 #include "Motor/Motor.h"
+#include "Relay/relay.h"   /* 电磁继电器 (PE4/PE5) */
+#include "Kinematics/hand_kinematics.h"
 #include <stdio.h>
 #include "math.h"
 #include "Sensor/Sensor.h"
@@ -37,7 +39,7 @@ bool tendon_comp = true;
 ***	qq：1071378062
 **********************************************************/
 
-ContinuumRobot CR;
+/* 臂体不再单独定义实例: 唯一状态为 robot.CR (见 Robot.h / Robot.c) */
 
 /** 默认力控增益 (可外部修改)
  *  SDM_FORCE_MODE==1 (比例式) 时: 段内张力份额误差增益, 无量纲, 建议 0.3~1.0;
@@ -53,39 +55,45 @@ void CR_init(void)
      *       dir_gain 项恒为 0 → 输出被下限钳到固定 0.7×, 方向/几何/重力补偿全部失效。
      *       此处显式置 1.0 (中性), 拼装后需逐方向实测重标。 */
     for (int s = 0; s < SDM_SEGMENTS; s++) {
-        CR.arm_params[s].L                  = 0.225;
-        CR.arm_params[s].tendon_preload     = 0.0;
-        CR.arm_params[s].friction_coeff     = 0.0;
-        CR.arm_params[s].backbone_stiffness = 0.2;   /* 与 SDM bending_stiffness 一致 (N·m/rad) */
-        CR.arm_params[s].material_damping   = 0.0;
-        for (int k = 0; k < 3; k++) CR.arm_params[s].calibrate_offset[k] = 0.0;
-        for (int k = 0; k < 4; k++) CR.arm_params[s].direction_gain[k]   = 1.0;  /* (u,r,d,l) */
+        robot.CR.arm_params[s].L                  = 0.225;
+        robot.CR.arm_params[s].tendon_preload     = 0.0;
+        robot.CR.arm_params[s].friction_coeff     = 0.0;
+        robot.CR.arm_params[s].backbone_stiffness = 0.2;   /* 与 SDM bending_stiffness 一致 (N·m/rad) */
+        robot.CR.arm_params[s].material_damping   = 0.0;
+        for (int k = 0; k < 3; k++) robot.CR.arm_params[s].calibrate_offset[k] = 0.0;
+        for (int k = 0; k < 4; k++) robot.CR.arm_params[s].direction_gain[k]   = 1.0;  /* (u,r,d,l) */
     }
     float cable_r[SDM_SEGMENTS] = { SDM_DRIVE_RADIUS_M, SDM_DRIVE_RADIUS_M };
     float mount_dir[3] = { 1.0f, 0.0f, 0.0f };  /* 水平沿X轴 */
     sdm_init(cable_r, 0.2f, 100.0f, 0.3f, 0.15f, mount_dir);
 
-    CR.operation_space.scale = 20;
-    CR.joint_space.target_theta[0] = 0.5f;
-    CR.joint_space.target_theta[1] = 0.3f;
-    CR.joint_space.target_phi[0]   = 0.0f;
-    CR.joint_space.target_phi[1]   = 0.0f;
+    robot.CR.operation_space.scale = 20;
+    robot.CR.joint_space.target_theta[0] = 0.5f;
+    robot.CR.joint_space.target_theta[1] = 0.3f;
+    robot.CR.joint_space.target_phi[0]   = 0.0f;
+    robot.CR.joint_space.target_phi[1]   = 0.0f;
 
     /* 驱动丝分布半径统一由 SDM_DRIVE_RADIUS_M 定义 (CR.h)。
-     * 原 CR.parameter.r[] = {70,75,80} mm 为 14 倍偏大的遗留值, 已弃用, 不再赋值。 */
+     * 原 robot.CR.parameter.r[] = {70,75,80} mm 为 14 倍偏大的遗留值, 已弃用, 不再赋值。 */
 
     motor_init();
     sensor_init();
     perception_init();
+
+    /* 电磁继电器: PE4/PE5 推挽输出, 上电默认两路断开 */
+    Relay_Init();
+
+    /* 灵巧手运动学: 手指总弯曲角 → 驱动丝位移 → 电机转角 */
+    HandKinematics_Init();
 }
 
 // 用于控制喷管弯曲
 uint8_t armBend(int seg, char direction, double val)
 {
     if (seg == 1) {
-        CR.joint_space.target_theta[0] = direction == 1 ? (float)val : -(float)val;
+        robot.CR.joint_space.target_theta[0] = direction == 1 ? (float)val : -(float)val;
     } else {
-        CR.joint_space.target_theta[1] = direction == 1 ? (float)val : -(float)val;
+        robot.CR.joint_space.target_theta[1] = direction == 1 ? (float)val : -(float)val;
     }
     return armBend_edit(seg, direction, val, 0, 0, 0, 0, 90.0, 60.0);
 }
@@ -98,7 +106,7 @@ static void _get_forces(float forces[SENSOR_NUM])
     }
 }
 
-/** @brief 执行 SDM 一步控制, 结果写入 CR.joint_space.deltaL */
+/** @brief 执行 SDM 一步控制, 结果写入 robot.CR.joint_space.deltaL */
 static void _sdm_run(void)
 {
     float forces[SENSOR_NUM];
@@ -113,29 +121,29 @@ static void _sdm_run(void)
     float R = SDM_DRIVE_RADIUS_M;   /* 驱动丝分布半径, 全工程唯一来源 (CR.h) */
 
     sdm_step(forces,
-             CR.joint_space.target_theta,
-             CR.joint_space.target_phi,
+             robot.CR.joint_space.target_theta,
+             robot.CR.joint_space.target_phi,
              deltaL_actual,
              sdm_K_force,
              R,
-             CR.joint_space.deltaL);
+             robot.CR.joint_space.deltaL);
 
     /* NaN/Inf 保护 */
     for (int i = 0; i < SDM_WIRES; i++) {
-        if (isnan(CR.joint_space.deltaL[i]) || isinf(CR.joint_space.deltaL[i]))
-            CR.joint_space.deltaL[i] = 0.0f;
+        if (isnan(robot.CR.joint_space.deltaL[i]) || isinf(robot.CR.joint_space.deltaL[i]))
+            robot.CR.joint_space.deltaL[i] = 0.0f;
     }
 }
 
 void auto_straight(void)
 {
     for (int i = 0; i < SDM_SEGMENTS; i++) {
-        CR.joint_space.target_theta[i] = 0;
-        CR.joint_space.target_phi[i]   = 0;
+        robot.CR.joint_space.target_theta[i] = 0;
+        robot.CR.joint_space.target_phi[i]   = 0;
     }
-    CR.operation_space.scale = 0;
+    robot.CR.operation_space.scale = 0;
     _sdm_run();
-    motor_sync_control(SDM_WIRES, 0, CR.joint_space.deltaL);
+    motor_sync_control(SDM_WIRES, 0, robot.CR.joint_space.deltaL);
 }
 
 /**
@@ -152,21 +160,21 @@ void armRotate(float theta_deg, float step_deg)
     float theta_rad = theta_deg * pi / 180.0f;
 
     // 1. 先弯曲到指定角度（phi=0），等待到位
-    CR.joint_space.target_theta[0] = theta_rad / 2.0f;
-    CR.joint_space.target_theta[1] = theta_rad;
-    CR.joint_space.target_phi[0]   = 0;
-    CR.joint_space.target_phi[1]   = 0;
+    robot.CR.joint_space.target_theta[0] = theta_rad / 2.0f;
+    robot.CR.joint_space.target_theta[1] = theta_rad;
+    robot.CR.joint_space.target_phi[0]   = 0;
+    robot.CR.joint_space.target_phi[1]   = 0;
     _sdm_run();
-    motor_sync_control(SDM_WIRES, 0, CR.joint_space.deltaL);
+    motor_sync_control(SDM_WIRES, 0, robot.CR.joint_space.deltaL);
     osDelay(4000);
 
     // 2. 逐步旋转 phi
     for (float phi_deg = step_deg; phi_deg <= 360.0f; phi_deg += step_deg)
     {
-        CR.joint_space.target_phi[0] = phi_deg * pi / 180.0f;
-        CR.joint_space.target_phi[1] = phi_deg * pi / 180.0f;
+        robot.CR.joint_space.target_phi[0] = phi_deg * pi / 180.0f;
+        robot.CR.joint_space.target_phi[1] = phi_deg * pi / 180.0f;
         _sdm_run();
-        motor_sync_control(SDM_WIRES, 0, CR.joint_space.deltaL);
+        motor_sync_control(SDM_WIRES, 0, robot.CR.joint_space.deltaL);
         osDelay(1000);
     }
 
@@ -238,7 +246,7 @@ double tendonCompensation(int seg, char direction, double angle_deg)
 {
     int dir_idx = direction_to_index(direction);
     double angle_rad = angle_deg * pi / 180.0;
-    double dir_gain =  CR.arm_params[seg-1].direction_gain[dir_idx];
+    double dir_gain =  robot.CR.arm_params[seg-1].direction_gain[dir_idx];
     double theta_ideal = angle_rad;
     // 摩擦引起的角度损失，理论上与肌腱张力成正比，由于目前没有张力反馈，不进行张力补偿，
     // double r = lqts.parameter.r / 1000;
@@ -322,19 +330,19 @@ uint8_t armBend_edit(int seg, char direction, double val, double g_u, double g_r
 
     // 更新补偿后的关节角度 (两段模型)
     if (seg == 1) {
-        CR.joint_space.target_theta[0] = compensated_angle_rad;
-        CR.joint_space.target_phi[0] = phi;
+        robot.CR.joint_space.target_theta[0] = compensated_angle_rad;
+        robot.CR.joint_space.target_phi[0] = phi;
     } else {
-        CR.joint_space.target_theta[1] = compensated_angle_rad;
-        CR.joint_space.target_phi[1] = phi;
+        robot.CR.joint_space.target_theta[1] = compensated_angle_rad;
+        robot.CR.joint_space.target_phi[1] = phi;
     }
     _sdm_run();
 
     // 校验 + 驱动步进电机
     for (int i = 0; i < SDM_WIRES; i++) {
-        if (isnan(CR.joint_space.deltaL[i]) || isinf(CR.joint_space.deltaL[i]))
-            CR.joint_space.deltaL[i] = 0.0f;
+        if (isnan(robot.CR.joint_space.deltaL[i]) || isinf(robot.CR.joint_space.deltaL[i]))
+            robot.CR.joint_space.deltaL[i] = 0.0f;
     }
-    motor_sync_control(SDM_WIRES, 0, CR.joint_space.deltaL);
+    motor_sync_control(SDM_WIRES, 0, robot.CR.joint_space.deltaL);
     return 0;
 }

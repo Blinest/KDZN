@@ -25,7 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "CR/CR.h"
+#include "Robot/Robot.h"
 #include "Communicate/can_driver.h"
 /* USER CODE END Includes */
 

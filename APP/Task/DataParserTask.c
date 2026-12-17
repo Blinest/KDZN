@@ -27,7 +27,7 @@
 #include "task.h"
 #include "usart.h"
 #include "Motor/Motor.h"
-#include "CR/CR.h"
+#include "Robot/Robot.h"
 #include "Sensor/Sensor.h"
 #include "Sensor/CMCU-06.h"
 #include "Communicate/cmd_packer.h"
@@ -60,7 +60,7 @@ void StartDataParserTask(void *argument)
             static uint8_t packed_frame[256];
             const uint16_t frame_len =
                 cmd_packer_pack_status_frame(packed_frame, global_motor,
-                                             global_sensor, &CR, (uint8_t)CR.state);
+                                             global_sensor, &robot.CR, (uint8_t)robot.CR.state);
             if (frame_len > 0 && frame_len <= sizeof(packed_frame))
             {
                 Usart_SendString(&huart1, packed_frame, frame_len);   /* 上位机链路 = USART1 */

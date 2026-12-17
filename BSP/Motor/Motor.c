@@ -21,26 +21,33 @@
 #include "fdcan.h"
 #include "X_V2.h"
 #include "CR/SDM.h"
-#include "CR/CR.h"
+#include "Robot/Robot.h"
 
 // 创建电机与电机反馈数据结构体
 MotorFeedback motor_feedback[MOTOR_NUM];
 GlobalMotor global_motor[MOTOR_NUM];
 
 //电机初始化函数
+/* 绕线轮直径 (mm): 电机轴直驱绕线轮, 可用 -DMOTOR_PULLEY_DIAM_MM=... 覆盖。
+ * 转一圈的丝位移 = π×D ≈ 47.12mm, 由 Pulley 结构体按需换算。 */
+#ifndef MOTOR_PULLEY_DIAM_MM
+#define MOTOR_PULLEY_DIAM_MM   15.0f
+#endif
+
 void motor_init()
 {
 	// 初始化电机相关参数
 	for (int i = 0; i < MOTOR_NUM; i++)
 	{
 		global_motor[i].id = MOTOR_ID + i;
-		global_motor[i].stepper_motor.daocheng = 1; // 根据丝杠导程设置，1mm
+		global_motor[i].stepper_motor.daocheng = 1; // 丝杠导程 (mm/圈); 绕线轮机构见 pulley
 		global_motor[i].stepper_motor.xifen = 256; // 平滑控制
 		global_motor[i].stepper_motor.step_angle = 1.8; // 步距角
 		global_motor[i].stepper_motor.target_vel = 3; // 默认线速度 mm/s
 		global_motor[i].stepper_motor.current_vel = 10;
-		/* 最大线速度 (mm/s) = 5.0, 按导程 1mm 折算最大转速 = 5*60/1 = 300 rpm。
-		 * 最大转速不单独配置, 由 motor_run() 按 rpm = mm_per_s * 60 / 导程 推导。 */
+		/* 绕线轮: D = 15mm, 转一圈丝位移 = π×15 ≈ 47.12mm */
+		global_motor[i].pulley.diameter = MOTOR_PULLEY_DIAM_MM;
+		/* 最大线速度 (mm/s); 按绕线轮周长折算转速 = vel_max × 60 / 47.12 */
 		global_motor[i].vel_max = 5;
 		global_motor[i].current_acc = 0; // 由于位移量较小，为提高响应速度，直接启动，不做加减速处理 (0-255)
 	}
@@ -274,7 +281,8 @@ void motor_kinematic_control (Kinematic kinematic, float R[], float theta[], flo
 	kinematic(R, theta, phi, deltaL);
 
 	// ==================== 检查计算结果 ====================
-	for (int i = 0; i < MOTOR_NUM; i++) {
+	/* deltaL[] 只含臂体 6 路, 不能用 MOTOR_NUM 循环 (会越界读 7~12) */
+	for (int i = 0; i < ARM_MOTOR_NUM; i++) {
 		if (isnan(deltaL[i]) || isinf(deltaL[i])) {
 
 			deltaL[i] = 0.0f; // 设为0防止错误传播
@@ -282,13 +290,10 @@ void motor_kinematic_control (Kinematic kinematic, float R[], float theta[], flo
 	}
 
 	// ==================== 执行同步控制 ====================
-	/* 注意: motor_sync_control 的第 2 个参数是 global_motor[] 的数组索引(0 基),
-	 * 不是电机地址; 这里必须是 (MOTOR_NUM, 0)。
-	 * [修正 2026-10-15] 原为 (9, MOTOR_ID, deltaL):
-	 *   - count=9 超范围(会被裁剪);
-	 *   - start_idx=MOTOR_ID 在 MOTOR_ID=6 时 >= MOTOR_NUM, 函数直接 return,
-	 *     运动学控制完全失效。 */
-	motor_sync_control(MOTOR_NUM, 0, deltaL);
+	/* 只同步**臂体 6 路**电机 (地址 1~6, 索引 0~5), 不能同步全部 12 路:
+	 * 灵巧手 6 路 (7~12) 由 DHand 单独控制, 若一并同步会被臂体运动带偏。
+	 * 注意第 2 个参数是 global_motor[] 的 0 基索引, 不是电机地址。 */
+	motor_sync_control(ARM_MOTOR_NUM, 0, deltaL);
 }
 
 /**
@@ -367,23 +372,23 @@ void motor_status_check(void)
     	X_V2_Read_Sys_Params(global_motor[i].id, S_VEL);
     	osDelay(1); // 延时等待响应
     	/* 0x3A 状态标志位 (bit0 = 使能状态) → 回调解入 global_motor[].state,
-    	 * 供 motor_update_enable_state() 判断 CR.state */
+    	 * 供 motor_update_enable_state() 判断 robot.CR.state */
     	X_V2_Read_Sys_Params(global_motor[i].id, S_FLAG);
     	osDelay(1); // 延时等待响应
     }
 }
 
 /**
- * @brief 依据 6 路电机的「实际使能状态」刷新 CR.state
+ * @brief 依据 6 路电机的「实际使能状态」刷新 robot.CR.state
  *
- * 判据: global_motor[0..5].state 全部为 true → CR.state = 1;
- *       只要有任何一路未使能 → CR.state = 0。
+ * 判据: global_motor[0..5].state 全部为 true → robot.CR.state = 1;
+ *       只要有任何一路未使能 → robot.CR.state = 0。
  *
  * state 的来源是电机的真实回复:
  *   - 0xF3 使能命令的回复 [F3][status][6B], status==0x02 视为使能成功;
  *   - 0x3A 状态标志位回复 (bit0 = 使能状态), 由 motor_status_check() 每 200ms 轮询刷新。
  *
- * 因此 CR.state 只会在"电机真的使能"之后才置 1, 掉线/失能会立刻回到 0。
+ * 因此 robot.CR.state 只会在"电机真的使能"之后才置 1, 掉线/失能会立刻回到 0。
  */
 void motor_update_enable_state(void)
 {
@@ -392,7 +397,7 @@ void motor_update_enable_state(void)
 	for (int i = 0; i < MOTOR_NUM; i++) {
 		if (!global_motor[i].state) { all_enabled = false; break; }
 	}
-	CR.state = all_enabled;
+	robot_set_cr_state(all_enabled);
 }
 
 void motor_read_positions(void)
@@ -403,14 +408,67 @@ void motor_read_positions(void)
     }
 }
 
-uint8_t motor_reached_mask(const float pos0[MOTOR_NUM], float delta_mm,
+/* ==================== 电流 / 力矩 ==================== */
+
+/** 电机索引 → 减速比 (1~6 号臂体, 7~12 号灵巧手) */
+static float _motor_gear_ratio(uint8_t motor_idx)
+{
+    if (motor_idx >= MOTOR_NUM) return 1.0f;
+    return (motor_idx < (uint8_t)ARM_MOTOR_NUM) ? MOTOR_GEAR_ARM : MOTOR_GEAR_HAND;
+}
+
+float motor_current_to_torque(uint8_t motor_idx, float current_ma)
+{
+    /* mA → A, 再乘本体转矩常数与减速比 (减速比放大输出力矩) */
+    const float amps = current_ma / 1000.0f;
+    return amps * MOTOR_KT_NM_PER_A * _motor_gear_ratio(motor_idx);
+}
+
+void motor_update_torque(void)
+{
+    for (uint8_t i = 0; i < MOTOR_NUM; i++) {
+        global_motor[i].torque_nm =
+            motor_current_to_torque(i, global_motor[i].phase_current_ma);
+    }
+}
+
+float motor_get_torque(uint8_t motor_idx)
+{
+    if (motor_idx >= MOTOR_NUM) return 0.0f;
+    return global_motor[motor_idx].torque_nm;
+}
+
+/**
+ * @brief 读取指定电机区间的电流/位置 (闭环控制用)
+ * @param first_idx 起始索引 (0 基)
+ * @param count     路数
+ */
+void motor_read_current_pos(uint8_t first_idx, uint8_t count)
+{
+    if (count == 0u || first_idx >= MOTOR_NUM) return;
+    if (count > (uint8_t)(MOTOR_NUM - first_idx)) count = (uint8_t)(MOTOR_NUM - first_idx);
+
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t idx = (uint8_t)(first_idx + i);
+        X_V2_Read_Sys_Params(global_motor[idx].id, S_CPHA);   /* 0x27 相电流 */
+        osDelay(1);
+        X_V2_Read_Sys_Params(global_motor[idx].id, S_CPOS);   /* 0x36 实时位置 */
+        osDelay(1);
+    }
+
+    /* 电流读完后统一刷新力矩估计 */
+    motor_update_torque();
+}
+
+uint8_t motor_reached_mask(const float pos0[ARM_MOTOR_NUM], float delta_mm,
                            float pos_tol, float vel_tol)
 {
     uint8_t mask = 0;
     const float need = fabsf(delta_mm) - pos_tol;
     if (need <= 0.0f) return 0;      /* 指令位移小于容差, 无需等待 */
 
-    for (int i = 0; i < MOTOR_NUM; i++) {
+    /* 只检查臂体 6 路 (pos0 按 ARM_MOTOR_NUM 提供) */
+    for (int i = 0; i < ARM_MOTOR_NUM; i++) {
         const float moved = fabsf(global_motor[i].stepper_motor.current_pos - pos0[i]);
         const float vel   = fabsf(global_motor[i].stepper_motor.current_vel);
         if (moved < need || vel > vel_tol) mask |= (uint8_t)(1u << i);
@@ -418,8 +476,118 @@ uint8_t motor_reached_mask(const float pos0[MOTOR_NUM], float delta_mm,
     return mask;
 }
 
-bool motor_all_reached(const float pos0[MOTOR_NUM], float delta_mm,
+bool motor_all_reached(const float pos0[ARM_MOTOR_NUM], float delta_mm,
                        float pos_tol, float vel_tol)
 {
     return motor_reached_mask(pos0, delta_mm, pos_tol, vel_tol) == 0;
 }
+
+/* ---------------------------------------------------------------------------
+ * 初始化: 同步旋转 (开机自检动作)
+ *
+ * 让电机 7~12 (灵巧手 6 路) 同步正转一整圈, 用于确认 CAN 通路与驱动均正常。
+ *
+ * 传动方式为**绕线轮直驱** (不用丝杠 daocheng), 换算全部经 Pulley:
+ *     驱动丝位移 mm = 周长 × (deg / 360)      转一圈 = π×D ≈ 47.12mm
+ *     线速度   mm/s = rpm × 周长 / 60
+ *
+ * 注意 target 仍是「mm 语义」: motor_run 内部按 丝杠导程 换算角度,
+ * 故这里必须把「绕线轮位移」再折算成该 mm 值 —— 由 _pulley_target_mm() 完成。
+ *
+ * 为什么要逐路 motor_run():
+ *   motor_sync_control() 会把每路速度截断成 uint16_t 整数 mm/s,
+ *   低速场合会被截成 0 导致电机不转。
+ *   这里直接下发浮点线速度, 并以 snf=1 标记同步触发, 让六路同时启动。
+ * ------------------------------------------------------------------------- */
+#define MOTOR_INIT_ROT_FIRST_ID   7      /* 起始电机号 */
+#define MOTOR_INIT_ROT_COUNT      6      /* 7,8,9,10,11,12 共 6 路 */
+
+/* 绕线轮量 → motor_run 的 target / vel (丝杠 mm 语义)
+ *
+ * motor_run 内部统一按 丝杠导程 换算:
+ *     angle = 360 × target / daocheng
+ *     rpm   = vel × 60 / daocheng
+ * 绕线轮机构的真实几何是:
+ *     angle = 360 × s / 周长        (s = 丝位移)
+ * 两者联立, 丝位移 s 需要先折成 target, 转速也要折成 vel, 且用同一个系数:
+ *     target = s   × daocheng / 周长
+ *     vel    = rpm × 周长 / 60 × daocheng / 周长 = rpm × daocheng / 60
+ * ⇒ 折算系数 k = daocheng / 周长, 位移与速度都必须乘 k (只折算位移会导致转速放大)。 */
+static float _pulley_ratio(const GlobalMotor *m)
+{
+    const float circ = Pulley_Circumference(&m->pulley);
+    const float dao  = (float)m->stepper_motor.daocheng;
+    if (circ <= 0.0f || dao <= 0.0f) return 0.0f;
+    return dao / circ;
+}
+
+void motor_init_sync_rotate(float deg, float rpm)
+{
+    if (MOTOR_INIT_ROT_FIRST_ID < 1u) return;
+    if (deg == 0.0f) return;
+
+    const uint8_t start_idx = (uint8_t)(MOTOR_INIT_ROT_FIRST_ID - 1u);  /* 7 → 索引 6 */
+    if (start_idx >= MOTOR_NUM) return;
+
+    uint8_t count = MOTOR_INIT_ROT_COUNT;
+    if (count > (uint8_t)(MOTOR_NUM - start_idx)) {
+        count = (uint8_t)(MOTOR_NUM - start_idx);     /* 防止越界 */
+    }
+    if (count == 0u) return;
+
+    for (uint8_t i = 0; i < count; i++) {
+        const uint8_t idx = (uint8_t)(start_idx + i);
+        const GlobalMotor *m = &global_motor[idx];
+        const float k = _pulley_ratio(m);
+        if (k <= 0.0f) continue;
+
+        /* 绕线轮几何 → 丝位移 / 丝线速度, 再乘同一系数 k 折成 motor_run 语义 */
+        const float strand_mm = Pulley_Circumference(&m->pulley) * (deg / 360.0f);
+        const float strand_v  = fabsf(Pulley_RpmToMmPerSec(&m->pulley, rpm));
+
+        /* snf=1: 同步触发, 六路在同一时刻启动 */
+        motor_run((int)idx, strand_v * k, strand_mm * k, 1);
+
+        /* 帧组间延迟: 500kbps 下~0.7ms 发完 3 帧, 留余量避免 FIFO 堵塞 */
+        osDelay(2);
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * 六电机整体执行 (臂体 / 灵巧手两条独立通路)
+ *
+ * 两组电机物理独立、控制链路互不依赖, 因此**分开下发**:
+ *   - 单次阻塞时长 = 路数 × ~2ms, 合并成 12 路并不更快;
+ *   - 分开可避免 12 路连发触发 FIFO 拥塞后的 Stop/Start 恢复 (会停 CAN 20ms);
+ *   - 某组故障不影响另一组动作。
+ *
+ * 入参位移单位均为 mm, 带符号; 组内按 vel_max 比例分配速度, snf=1 同步触发。
+ * ------------------------------------------------------------------------- */
+
+/* 臂体: 电机 1~6, 对应全局索引 0~5 */
+void motor_exec_arm(const float dist_mm[ARM_MOTOR_NUM])
+{
+    if (dist_mm == NULL) return;
+
+    /* motor_sync_control 内部会以 distance[] 的绝对最大值分配速度, 且按其
+     * 0基索引取 global_motor[], 这里索引 0 即电机 1 */
+    motor_sync_control(ARM_MOTOR_NUM, 0, (float *)dist_mm);
+}
+
+/* 灵巧手: 电机 7~12, 对应全局索引 6~11 */
+void motor_exec_hand(const float dist_mm[HAND_MOTOR_NUM])
+{
+    if (dist_mm == NULL) return;
+
+    const uint8_t start_idx = (uint8_t)(MOTOR_HAND_FIRST_ID - 1u);   /* 7 → 6 */
+    if (start_idx >= MOTOR_NUM) return;
+
+    uint8_t count = HAND_MOTOR_NUM;
+    if (count > (uint8_t)(MOTOR_NUM - start_idx)) {
+        count = (uint8_t)(MOTOR_NUM - start_idx);    /* 防止越界 */
+    }
+    if (count == 0u) return;
+
+    motor_sync_control(count, start_idx, (float *)dist_mm);
+}
+

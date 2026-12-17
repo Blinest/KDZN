@@ -76,7 +76,7 @@ extern "C" {
  * 因此 POST_MOVE 阶段**必须确认 6 路电机全部到达指令位置并停稳**才放行:
  *   ① |current_pos - 下发前位置| >= |FB_PULL_MM| - FB_POS_TOL_MM
  *   ② |current_vel| <= FB_VEL_TOL_MM_S
- * 超时则向上位机发送「标定超时帧」(0xBB 0x04, 含未到位电机掩码) 并判失败。 */
+ * 超时则向上位机发送「标定超时帧」(V2: 55 03 00, 含未到位电机掩码) 并判失败。 */
 #define FB_POS_POLL_MS       100     /* 期间读取电机位置的周期 (ms) */
 #define FB_POS_TOL_MM        0.05f   /* 到位容差 (mm) */
 #define FB_VEL_TOL_MM_S      0.50f   /* 判定已停稳的速度上限 (mm/s) */

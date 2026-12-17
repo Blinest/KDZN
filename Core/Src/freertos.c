@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "usart.h"
 #include "Communicate/can_driver.h"
+#include "Motor/Motor.h"   /* motor_init_sync_rotate() */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -173,6 +174,11 @@ void StartDefaultTask(void *argument)
 
   /* 启动 USART1/USART2 单字节中断接收 */
   UART_Receive_Init();   
+
+  /* 初始化自检: 电机 7~12 同步正转 360° @ 50rpm。
+   * 必须在 CAN_Driver_Init() 之后, 且本任务优先级(Normal)高于其它任务(Low),
+   * 保证自检动作不会与 CmdCtrlTask / SensorDataTask 的 CAN 发送交错。 */
+  motor_init_sync_rotate(360.0f, 50.0f);
 
   /* Infinite loop */
   for(;;)

@@ -23,10 +23,13 @@
 
 #include "Motor/Motor.h"
 #include "Sensor/Sensor.h"
-#include "CR/CR.h"
+#include "Robot/Robot.h"
 #include "CR/Perception.h"
 #include "CR/ForceBalance.h"
 #include "Communicate/cmd_packer.h"
+#include "Control/closed_loop.h"
+#include "Control/linkage.h"
+#include "Control/arps_port.h"
 
 /* ==================== 周期配置 (ms) ====================
  * 串口分配: USART1 @115200 = 上位机链路 ; USART2 @9600 = CMCU-06 传感器总线 */
@@ -51,6 +54,12 @@ void StartSensorDataTask(void *argument)
 
         /* 标定状态机: 6 路同向等量 → 采样 → 生成通道平衡系数 */
         //force_balance_tick(current_time);
+
+        /* 联动控制: 继电器断电后等电机到位, 再自动恢复继电器 */
+        Linkage_Tick(current_time);
+
+        /* 自适应鲁棒控制 (ARPS): 每 20 ms 读取 12 路位置/相电流反馈 */
+        control_arps_service();
 
         /* 每 200ms 读取一次电机状态（位置、速度、使能标志） */
         if ((current_time - last_motor_check_time) >= MOTOR_CHECK_PERIOD_MS)

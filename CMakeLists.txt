@@ -44,6 +44,19 @@ set(TDCR_APP_SRC
         APP/CR/Perception.c
         APP/CR/ForceBalance.c
 
+        # --- APP/Robot / APP/DHand : 整机与灵巧手 ---
+        APP/Robot/Robot.c
+        APP/DHand/DHand.c
+
+        # --- APP/Kinematics : 灵巧手运动学 ---
+        APP/Kinematics/hand_kinematics.c
+
+        # --- APP/Control : 闭环 / 联动控制 ---
+        APP/Control/closed_loop.c
+        APP/Control/arps.c
+        APP/Control/arps_port.c
+        APP/Control/linkage.c
+
         # --- BSP/Communicate : 通信与协议 ---
         BSP/Communicate/proto.c
         BSP/Communicate/can_driver.c
@@ -54,6 +67,9 @@ set(TDCR_APP_SRC
         # --- BSP/Motor : 步进闭环驱动 ---
         BSP/Motor/Motor.c
         BSP/Motor/X_V2.c
+
+        # --- BSP/Relay : 电磁继电器驱动 ---
+        BSP/Relay/relay.c
 
         # --- BSP/Sensor : 传感器驱动 ---
         BSP/Sensor/Sensor.c
@@ -80,9 +96,14 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         APP/Common
         APP/CR
         APP/Task
+        APP/Robot
+        APP/DHand
+        APP/Kinematics
+        APP/Control
         BSP
         BSP/Communicate
         BSP/Motor
+        BSP/Relay
         BSP/Sensor
 )
 

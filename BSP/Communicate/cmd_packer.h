@@ -16,6 +16,7 @@
 #include "Motor/Motor.h"
 #include "Sensor/Sensor.h"
 #include "CR/CR.h"
+#include "Robot/Robot.h"
 #include "CR/Perception.h"
 #ifdef __cplusplus
 extern "C" {
@@ -89,18 +90,19 @@ extern "C" {
 	uint16_t cmd_packer_pack_handshake_ack(uint8_t* frame);
 
 	/**
-	 * @brief 打包标定超时帧 (帧头 0xBB, 功能码 0x04) —— 由下位机主动上报
+	 * @brief 打包标定超时帧 (V2 上行: DEV_CALIB / FUNC=CALIB_EVENT) —— 由下位机主动上报
 	 *
-	 * 帧格式 (共 7 字节):
-	 *   [0] 0xBB
-	 *   [1] 0x04
-	 *   [2] 数据长度 (=3)
-	 *   [3] stage: 超时发生的阶段 (1=PRE_SETTLE 2=POST_MOVE 3=POST_SETTLE)
-	 *   [4] err  : 错误码 (见 FbErr_t)
-	 *   [5] mask : 「未到位」电机位掩码 (bit i = 电机 i)
-	 *   [6] checksum (前 6 字节和取低 8 位)
+	 * 帧格式 (共 8 字节):
+	 *   [0] 0x55            上行帧头 PROTO_UPLINK_MAGIC_V2
+	 *   [1] 0x03            DEV = PROTO_DEV_CALIB
+	 *   [2] 0x00            FUNC = PROTO_F_CALIB_EVENT
+	 *   [3] 数据长度 (=3)
+	 *   [4] stage: 超时发生的阶段 (1=PRE_SETTLE 2=POST_MOVE 3=POST_SETTLE)
+	 *   [5] err  : 错误码 (见 FbErr_t)
+	 *   [6] mask : 「未到位」电机位掩码 (bit i = 电机 i)
+	 *   [7] checksum (前 7 字节和取低 8 位)
 	 *
-	 * @param frame 输出缓冲区 (≥7 字节)
+	 * @param frame 输出缓冲区 (≥8 字节)
 	 * @param stage 阶段号
 	 * @param err   错误码
 	 * @param mask  未到位电机掩码

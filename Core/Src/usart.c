@@ -270,6 +270,15 @@ void Usart_SendString_Emergency(UART_HandleTypeDef *huart, uint8_t *str, uint16_
 static uint8_t rxByte1 = 0;   /* USART1: 上位机指令 */
 static uint8_t rxByte2 = 0;   /* USART2: 外设反馈(压力传感器/IMU) */
 
+/* ====================================================================
+ * [临时诊断 2026-10-30] USART2 原始字节抓包(32 字节环形 + 总计数)
+ * 用途: 看清传感器到底回了什么(正常 9 字节 / 自己请求的回波 / 乱码)
+ * 核对完请删除本段以及 RxCpltCallback 里更新它的 3 行。
+ * ==================================================================== */
+volatile uint8_t  g_uart2_sniff[32] = {0};
+volatile uint8_t  g_uart2_sniff_idx = 0;
+volatile uint32_t g_uart2_rx_cnt    = 0;
+
 /**
   * @brief  启动 UART1 / UART2 的 HAL 中断接收
   * @note   须在 RTOS 队列创建之后调用（例如 StartDefaultTask 开头）
@@ -291,6 +300,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     osMessageQueuePut(CmdQueueHandle, &rxByte1, 0, 0);
     HAL_UART_Receive_IT(&huart1, &rxByte1, 1);
   } else if (huart->Instance == USART2) {
+    g_uart2_sniff[g_uart2_sniff_idx] = rxByte2;                    /* [临时诊断] */
+    g_uart2_sniff_idx = (uint8_t)((g_uart2_sniff_idx + 1) & 31);
+    g_uart2_rx_cnt++;
     osMessageQueuePut(SensorDataQueueHandle, &rxByte2, 0, 0);
     HAL_UART_Receive_IT(&huart2, &rxByte2, 1);
   }

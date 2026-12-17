@@ -36,7 +36,7 @@ typedef enum {
 static FbState_t s_state   = FB_IDLE;
 static bool      s_started = false;
 static uint32_t  s_movet0  = 0;           /* 加载指令下发时刻 */
-static float     s_pos0[MOTOR_NUM];       /* 下发指令时刻的电机位置基准 (mm) */
+static float     s_pos0[ARM_MOTOR_NUM];   /* 下发指令时刻的电机位置基准 (mm), 仅臂体 6 路 */
 static uint32_t  s_pos_tlast = 0;         /* 上次读电机位置时刻 */
 static uint8_t   s_to_mask = 0;           /* 最近一次超时: 未到位电机掩码 */
 static bool      s_no_resp = false;       /* POST_MOVE 是否超时(电机未到位) */
@@ -67,7 +67,7 @@ static void _motor_set_all(float mm)
 }
 
 /**
- * @brief 向上位机主动上报「标定超时帧」(0xBB 0x04)
+ * @brief 向上位机主动上报「标定超时帧」(V2: 55 03 00 / DEV_CALIB)
  */
 static void _notify_timeout(uint8_t stage, uint8_t err, uint8_t mask)
 {
@@ -214,7 +214,7 @@ void force_balance_tick(uint32_t now_ms)
         if (FB_PULL_MM != 0.0f) {
             /* 先刷新一次位置并记作基准, 再下发加载指令 */
             motor_read_positions();
-            for (int i = 0; i < MOTOR_NUM; i++) {
+            for (int i = 0; i < ARM_MOTOR_NUM; i++) {
                 s_pos0[i] = global_motor[i].stepper_motor.current_pos;
             }
             _motor_set_all(FB_PULL_MM);

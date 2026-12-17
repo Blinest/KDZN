@@ -15,6 +15,7 @@
 #include "usart.h"
 
 #include "Communicate/pc_cmd_parser.h"
+#include "Control/arps_port.h"
 
 bool is_connected = false;   // false:未连接 true:已连接
 
@@ -41,5 +42,8 @@ void StartCmdCtrlTask(void *argument)
 				pc_cmd_parser_feed_byte(receive);
 			}
 		}
+
+		/* 自适应鲁棒控制 (ARPS) 每 10 ms 推进一次；未使能时为空操作。 */
+		control_arps_tick();
 	}
 }

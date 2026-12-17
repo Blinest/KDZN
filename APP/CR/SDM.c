@@ -13,6 +13,7 @@
  */
 
 #include "SDM.h"
+#include "Robot/Robot.h"   /* 臂体结构参数: robot.CR.arm_params */
 #include <math.h>
 #include <string.h>
 #include <stddef.h>
@@ -238,7 +239,7 @@ static void _dynamics_model(const float theta_actual[SDM_SEGMENTS],
 
     /* 总臂长: 从 CR 结构体读取, 不硬编码 */
     float L_total = 0.0f;
-    for (int s = 0; s < SDM_SEGMENTS; s++) L_total += (float)CR.arm_params[s].L;
+    for (int s = 0; s < SDM_SEGMENTS; s++) L_total += (float)robot.CR.arm_params[s].L;
     if (L_total < SDM_EPS) L_total = 0.45f;
 
     /* 从基座安装姿态开始的累积旋转矩阵 R_acc */
@@ -268,7 +269,7 @@ static void _dynamics_model(const float theta_actual[SDM_SEGMENTS],
 
         /* 力臂: 从当前段到尖端的距离 (从 CR 结构体读取) */
         float L_arm = 0.0f;
-        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)CR.arm_params[ss].L;
+        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)robot.CR.arm_params[ss].L;
         float moment_ratio = L_arm / L_total;
 
         /* 每段弯矩 M = bending_stiffness·|θ| (N·m), 丝力尺度 = M/R (N)
@@ -354,7 +355,7 @@ static void _accumulate_poses(const float theta[SDM_SEGMENTS],
 static float _total_length(void)
 {
     float L = 0.0f;
-    for (int s = 0; s < SDM_SEGMENTS; s++) L += (float)CR.arm_params[s].L;
+    for (int s = 0; s < SDM_SEGMENTS; s++) L += (float)robot.CR.arm_params[s].L;
     return (L < SDM_EPS) ? 0.45f : L;
 }
 
@@ -380,7 +381,7 @@ static void _gravity_model(const float theta[SDM_SEGMENTS],
         const float g_ly = -W_tip * Racc[s][2][1];
 
         float L_arm = 0.0f;
-        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)CR.arm_params[ss].L;
+        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)robot.CR.arm_params[ss].L;
         const float mr = L_arm / L_total;
 
         for (int j = 0; j < SDM_WIRES_PER_SEG; j++) {
@@ -413,7 +414,7 @@ static void _gravity_comp_bias(const float theta[SDM_SEGMENTS],
         const float g_ly = -W_tip * Racc[s][2][1];
 
         float L_arm = 0.0f;
-        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)CR.arm_params[ss].L;
+        for (int ss = s; ss < SDM_SEGMENTS; ss++) L_arm += (float)robot.CR.arm_params[ss].L;
 
         const float M = L_arm * sqrtf(g_lx * g_lx + g_ly * g_ly);
         float th = gain * M / (s_params.bending_stiffness + SDM_EPS);

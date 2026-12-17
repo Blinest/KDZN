@@ -174,6 +174,14 @@ void CMCU_06_single_read(uint8_t addr)
 /* 最近一次成功解析的从机地址(1-6), 0=尚无响应; ISR/任务共享, 必须 volatile */
 static volatile uint8_t s_last_rx_addr = 0;
 
+/* ====================================================================
+ * [临时诊断 2026-10-30] 最近一帧 CRC 校验通过的原始 9 字节回复 + 帧计数
+ * 用途: 用调试器核对"力值到底在第 1 个寄存器还是 32 位拼接"的语义。
+ * 核对完请删除本段及 CMCU_06_Parse_Byte() 末尾更新它的几行。
+ * ==================================================================== */
+volatile uint8_t  g_cmcu_last_frame[9] = {0};
+volatile uint32_t g_cmcu_last_frame_cnt = 0;
+
 uint8_t CMCU_06_Last_Rx_Addr(void)
 {
     return s_last_rx_addr;
@@ -303,14 +311,16 @@ void CMCU_06_Parse_Byte(uint8_t byte)
                 /* 握手标志: 该地址响应已到达 (供轮询器判断可发下一条) */
                 s_last_rx_addr = s_cmcu_parse.slave_addr;
 
-                /* CRC验证通过，提取力值数据（大端序4字节） */
+                /* CRC验证通过，提取力值数据（大端序 4 字节 = 2 个寄存器）
+                 * [2026-10-30] 说明: 这里把 reg0/reg1 拼成 int32 读取。
+                 * 如果传感器实际是"16 位力值放在 reg0, reg1 为 0/状态",
+                 * 则该写法会把力值放大 65536 倍 → 需要改成取 reg0。
+                 * 具体语义待用 g_cmcu_last_frame[] 抓到真实回复后确认。 */
                 int32_t raw = ((int32_t)s_cmcu_parse.buf[3] << 24)
                             | ((int32_t)s_cmcu_parse.buf[4] << 16)
                             | ((int32_t)s_cmcu_parse.buf[5] << 8)
                             | (int32_t)s_cmcu_parse.buf[6];
 
-                /* 转换为牛顿（传感器原始单位为g，raw/100 = N）
-                 * 具体转换系数根据实际传感器标定调整 */
                 float force = (float)raw;
 
                 uint8_t sensor_idx = s_cmcu_parse.slave_addr - 1;
@@ -320,6 +330,10 @@ void CMCU_06_Parse_Byte(uint8_t byte)
                     global_sensor[sensor_idx].x = force;
                     global_sensor[sensor_idx].y = force_filter_update(sensor_idx, force);
                 }
+
+                /* [临时诊断] 最近一帧原始 9 字节 + 次数, 供调试器核对 reg0/reg1 语义 */
+                for (uint8_t k = 0; k < 9; k++) { g_cmcu_last_frame[k] = s_cmcu_parse.buf[k]; }
+                g_cmcu_last_frame_cnt++;
             }
         }
 
